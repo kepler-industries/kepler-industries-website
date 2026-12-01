@@ -19,6 +19,10 @@ const isDev = process.env.NODE_ENV === "development";
 // formulaire de contact (fetch, et envoi classique si le JS n'a pas chargé).
 const CONTACT_ORIGIN = new URL(CONTACT_ENDPOINT).origin;
 
+// Cloudflare Turnstile (anti-robot du formulaire de contact) : son script et
+// son cadre de vérification viennent de cette origine.
+const TURNSTILE_ORIGIN = "https://challenges.cloudflare.com";
+
 // Content-Security-Policy, la même pour toutes les réponses.
 // - script-src 'unsafe-inline' : les pages sont prérendues au build (SSG) et
 //   Next y écrit des scripts en ligne (données RSC `self.__next_f.push`, plus
@@ -28,7 +32,8 @@ const CONTACT_ORIGIN = new URL(CONTACT_ENDPOINT).origin;
 //   Le site n'affiche aucune donnée venue d'un visiteur (pas de paramètre
 //   d'URL repris, pas de contenu utilisateur), donc pas de point d'injection ;
 //   la CSP bloque quand même tout script, cadre, plugin ou envoi de données
-//   vers une autre origine que le site et l'API de contact.
+//   vers une autre origine que le site, l'API de contact et Cloudflare
+//   Turnstile (script + cadre de vérification).
 // - style-src 'unsafe-inline' : attributs `style` de React (délais
 //   d'animation, couleurs des projets).
 // - img-src data: : icônes SVG en data: dans globals.css.
@@ -36,13 +41,13 @@ const CONTACT_ORIGIN = new URL(CONTACT_ENDPOINT).origin;
 // - En développement : 'unsafe-eval' (React) et WebSocket du rechargement à chaud.
 const csp = [
   "default-src 'self'",
-  `script-src 'self' 'unsafe-inline'${isDev ? " 'unsafe-eval'" : ""}`,
+  `script-src 'self' 'unsafe-inline' ${TURNSTILE_ORIGIN}${isDev ? " 'unsafe-eval'" : ""}`,
   "style-src 'self' 'unsafe-inline'",
   "img-src 'self' data:",
   "font-src 'self'",
   `connect-src 'self' ${CONTACT_ORIGIN}${isDev ? " ws: wss:" : ""}`,
   `form-action 'self' ${CONTACT_ORIGIN}`,
-  "frame-src 'none'",
+  `frame-src ${TURNSTILE_ORIGIN}`,
   "object-src 'none'",
   "base-uri 'none'",
   "frame-ancestors 'none'",
