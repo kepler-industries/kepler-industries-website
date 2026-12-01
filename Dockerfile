@@ -19,6 +19,9 @@ COPY . .
 ENV TZ=UTC
 ENV NEXT_TELEMETRY_DISABLED=1
 
+# Clé publique Cloudflare Turnstile, intégrée au build (variable de build Coolify).
+ARG NEXT_PUBLIC_TURNSTILE_SITE_KEY=""
+ENV NEXT_PUBLIC_TURNSTILE_SITE_KEY=$NEXT_PUBLIC_TURNSTILE_SITE_KEY
 RUN pnpm build
 
 ### PRODUCTION

@@ -11,6 +11,41 @@ import { SignalWave } from "./signal-wave";
 // ENDPOINT : route publique de Kepler Business ; elle enregistre la demande,
 // prévient le studio et envoie un accusé de réception à la personne.
 
+// Clé publique Cloudflare Turnstile (anti-robot). Vide : pas de widget.
+const TURNSTILE_SITE_KEY = process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY ?? "";
+const TURNSTILE_SRC =
+  "https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit";
+
+type Turnstile = {
+  render: (el: HTMLElement, opts: Record<string, unknown>) => string;
+  reset: (id?: string) => void;
+  remove: (id?: string) => void;
+};
+declare global {
+  interface Window {
+    turnstile?: Turnstile;
+  }
+}
+
+// Charge le script Turnstile une seule fois pour toute la page.
+let turnstileScript: Promise<Turnstile> | null = null;
+function loadTurnstile(): Promise<Turnstile> {
+  if (window.turnstile) return Promise.resolve(window.turnstile);
+  turnstileScript ??= new Promise((resolve, reject) => {
+    const script = document.createElement("script");
+    script.src = TURNSTILE_SRC;
+    script.async = true;
+    script.onload = () =>
+      window.turnstile ? resolve(window.turnstile) : reject(new Error("turnstile"));
+    script.onerror = () => {
+      turnstileScript = null;
+      reject(new Error("turnstile"));
+    };
+    document.head.appendChild(script);
+  });
+  return turnstileScript;
+}
+
 const FIELDS = ["name", "email", "type", "message"] as const;
 type FieldName = (typeof FIELDS)[number];
 type FieldErrors = Partial<Record<FieldName, string>>;
@@ -29,6 +64,47 @@ export function Contact() {
   useEffect(() => {
     shownAt.current = Date.now();
   }, []);
+
+  // Cloudflare Turnstile : invisible la plupart du temps, il n'affiche une
+  // case à cocher que si Cloudflare a un doute.
+  const captchaBox = useRef<HTMLDivElement>(null);
+  const captchaId = useRef<string | null>(null);
+  const captchaToken = useRef<string>("");
+  useEffect(() => {
+    if (!TURNSTILE_SITE_KEY || !captchaBox.current) return;
+    let cancelled = false;
+    loadTurnstile()
+      .then((ts) => {
+        if (cancelled || !captchaBox.current) return;
+        captchaId.current = ts.render(captchaBox.current, {
+          sitekey: TURNSTILE_SITE_KEY,
+          appearance: "interaction-only",
+          theme: "dark",
+          language: locale,
+          callback: (token: string) => {
+            captchaToken.current = token;
+          },
+          "expired-callback": () => {
+            captchaToken.current = "";
+          },
+          "error-callback": () => {
+            captchaToken.current = "";
+          },
+        });
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+      if (captchaId.current) window.turnstile?.remove(captchaId.current);
+      captchaId.current = null;
+    };
+  }, [locale]);
+
+  // Un jeton ne sert qu'une fois : on en redemande un après chaque envoi.
+  const resetCaptcha = () => {
+    captchaToken.current = "";
+    if (captchaId.current) window.turnstile?.reset(captchaId.current);
+  };
 
   const onSubmit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -54,8 +130,13 @@ export function Contact() {
           source: window.location.href,
           website: value("website"),
           elapsed: shownAt.current ? Date.now() - shownAt.current : null,
+          turnstileToken:
+            captchaToken.current ||
+            String(data.get("cf-turnstile-response") ?? "") ||
+            undefined,
         }),
       });
+      if (TURNSTILE_SITE_KEY) resetCaptcha();
 
       if (res.status === 201) {
         form.reset();
@@ -203,6 +284,7 @@ export function Contact() {
           />
           {fieldError("message")}
         </div>
+        {TURNSTILE_SITE_KEY ? <div ref={captchaBox} className="form-captcha" /> : null}
         <div className="form-foot">
           <p className="form-direct">
             {t("direct")} <Email />
